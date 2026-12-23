@@ -1,0 +1,24 @@
+{
+  "name": "@aestrianet/dsh-plugin-aestria",
+  "version": "0.2.6",
+  "description": "Aestria models for DeepSeek Harness through the OpenAI-compatible API",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "dsh": ">=0.2.2-rc.1 <0.4.0-0" },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": ["index.js", "client.js", "spend.js", "cordis.patch.yml", "locale", "icon.svg", "README.md", "scripts", "!scripts/__pycache__"],
+  "icon": "./icon.svg",
+  "dependencies": { "zod": "^4.1.0" },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "inject": ["@deepseek-ai/dsh-client-locale", "@deepseek-ai/dsh-client-ui-renderer", "@deepseek-ai/dsh-client-ui-settings-general", "@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-settings-models"]
+    }
+  }
+}

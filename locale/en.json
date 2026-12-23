@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Aestria models",
+    "description": "Adds a dedicated Settings → Aestria section for searching and selecting chat models shown in the DSH model picker. Save your API key under Settings → Models → Aestria. Balance remains unavailable until the account:read endpoint is deployed and a separately scoped key can be used. Requests are billed against your Aestria account."
+  }
+}
