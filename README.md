@@ -6,7 +6,7 @@
 
 Требуется DSH версии `0.2.2–0.3.x` (см. `engines.dsh`). Вход и аккаунт работают на 0.2.2; модели в пикере требуют DSH `0.2.3+` — там у `@deepseek-ai/dsh-llm-pi-ai` появился экспорт `./provider`.
 
-**По имени (npm, версия 0.2.6):** в DSH откройте **Плагины → Добавить плагин** и введите
+**По имени ([npm](https://www.npmjs.com/package/@aestrianet/dsh-plugin-aestria), версия `latest`):** в DSH откройте **Плагины → Добавить плагин** и введите
 `@aestrianet/dsh-plugin-aestria`. Патч бандла сам создаёт провайдер Aestria и панель настроек.
 
 **Через агента:** попросите агента установить бандл `@aestrianet/dsh-plugin-aestria`
