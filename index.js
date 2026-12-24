@@ -277,7 +277,7 @@ export function apply(ctx) {
   ctx.effect(() => register('account', ['GET'], async () => {
     const { entry } = providerView(ctx.settings)
     const ref = typeof entry?.value?.apiKeyEnv === 'string' ? entry.value.apiKeyEnv : CREDENTIAL_ENV
-    const topUpUrl = 'https://aestria.net/home'
+    const topUpUrl = 'https://aestria.net/wallet#topup-h'
     let ownedSiteSignIn = false
     try {
       const description = await ctx.credentials.describe(ref)
