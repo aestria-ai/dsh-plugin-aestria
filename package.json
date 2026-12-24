@@ -1,6 +1,6 @@
 {
   "name": "@aestrianet/dsh-plugin-aestria",
-  "version": "0.2.10",
+  "version": "0.3.0",
   "description": "Aestria models for DeepSeek Harness through the OpenAI-compatible API",
   "license": "MIT",
   "type": "module",
@@ -11,7 +11,7 @@
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
-  "files": ["index.js", "client.js", "spend.js", "cordis.patch.yml", "locale", "icon.svg", "README.md", "scripts", "!scripts/__pycache__"],
+  "files": ["model-info.js", "index.js", "client.js", "spend.js", "cordis.patch.yml", "locale", "icon.svg", "README.md", "scripts", "!scripts/__pycache__"],
   "icon": "./icon.svg",
   "dependencies": { "zod": "^4.1.0" },
   "dsh": {

@@ -7,6 +7,11 @@ window.__ModuleLoader__.load({
     const ru = typeof navigator !== 'undefined' && /^ru\b/i.test(navigator.language)
     const t = (english, russian) => ru ? russian : english
     const css = `
+.ae-section .ae-welcome{display:flex;gap:16px;align-items:center;margin-top:16px}.ae-welcome p{margin:4px 0}.ae-section .ae-skeleton i{background:linear-gradient(95deg,#ffffff0b,#ffffff19,#ffffff0b);background-size:200% 100%}
+@media(prefers-reduced-motion:no-preference){.ae-skeleton i{animation:ae-sk 1.6s ease infinite}.ae-wallet .ae-watermark{transition:filter .2s,opacity .2s}.ae-wallet:hover .ae-watermark{filter:brightness(1.1) drop-shadow(0 0 12px #ffffff22);opacity:1}}@keyframes ae-sk{to{background-position:-200% 0}}
+
+.ae-section .ae-history{padding:8px 0 12px;border-bottom:1px solid var(--edge)}.ae-history svg{display:block;overflow:hidden}.ae-history .ae-bar button,.ae-section .ae-keys button:not(.ae-button){min-height:32px;padding:0 8px;border-radius:10px;font-size:13px}.ae-history button[aria-pressed=true],.ae-keys button:hover{background:var(--soft)}.ae-keys{display:grid;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--edge)}.ae-keys .ae-grow{text-align:left;overflow-wrap:anywhere}.ae-section .ae-update{color:var(--dsw-alias-label-primary);font-size:14px;text-decoration:underline}.ae-wallet .ae-watermark{max-height:112px}
+
 .ae-section{box-sizing:border-box;width:100%;margin:0 auto}.ae-section .ae-library{position:relative}.ae-section .ae-account-key .ae-keymenu{z-index:10}.ae-section .ae-account-key:has(.ae-keymenu){z-index:10}.ae-section .ae-wallet:has(.ae-keymenu){z-index:10}.ae-section .ae-status{font-size:14px}.ae-section .ae-wallet .ae-muted{line-height:1.4}.ae-section .ae-actions{position:relative}.ae-section .ae-wallet .ae-total{max-width:72%}
 
 .ae-section .ae-pending{display:flex;align-items:center;gap:12px;min-height:68px;font-size:14px;color:var(--dim)}.ae-pending i{width:16px;height:16px;border:2px solid var(--edge);border-top-color:var(--ice);border-radius:50%}
@@ -94,6 +99,66 @@ window.__ModuleLoader__.load({
       },[enabled]);return rate
     }
     const rubles=(usd,rate)=>'≈ '+(usd*rate).toLocaleString(ru?'ru-RU':'en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽'
+    const currentVersion='0.3.0'
+    function ReleaseNotice(){
+      const [latest,setLatest]=React.useState('')
+      React.useEffect(()=>{
+        let live=true
+        api('version').then(({version})=>{
+          if(!live||!/^\d+\.\d+\.\d+$/.test(version))return
+          const old=currentVersion.split('.').map(Number),newer=version.split('.').map(Number)
+          const i=old.findIndex((n,j)=>n!==newer[j]);if(i>=0&&newer[i]>old[i])setLatest(version)
+        }).catch(()=>{})
+        return ()=>{live=false}
+      },[])
+      return latest?h('a',{className:'ae-update',href:'https://github.com/aestria-ai/dsh-plugin-aestria',target:'_blank',rel:'noopener noreferrer'},t('Update available','Есть обновление')+' · '+latest+' ↗'):null
+    }
+    function History({daily}){
+      const [period,setPeriod]=React.useState(7),[day,setDay]=React.useState('')
+      if(!daily?.length)return null
+      const values=new Map(daily.map(x=>[x.day,x.cents]))
+      const points=Array.from({length:period},(_,i)=>{
+        const d=new Date(Date.now()-(period-1-i)*86400000),key=d.toISOString().slice(0,10)
+        return {key,value:values.get(key),label:d.toLocaleDateString(ru?'ru':'en',{day:'numeric',month:'short',timeZone:'UTC'})}
+      })
+      const max=Math.max(1,...points.map(p=>p.value||0)),x=i=>8+i*384/(period-1),y=v=>51-42*v/max
+      const titleFor=p=>p.label+' · '+(p.value==null?t('No data','Нет данных'):moneyShort(p.value/100))
+      const pick=points.find(p=>p.key===day)
+      return h('div',{className:'ae-history'},
+        h('div',{className:'ae-bar'},h('span',{className:'ae-muted'},pick?titleFor(pick):t('Daily key spend · UTC','Расход по дням · UTC')),
+          h('div',null,[7,30].map(n=>h('button',{key:n,'aria-pressed':n===period,onClick:()=>{setDay('');setPeriod(n)}},n+t('d',' дн.'))))),
+        h('svg',{viewBox:'0 0 400 60',width:'100%',height:60,preserveAspectRatio:'none',onPointerLeave:()=>setDay(''),'aria-label':t('Observed daily spending','Расход за дни с данными')},
+          points.map((p,i)=>h('g',{key:p.key},
+            i&&p.value!=null&&points[i-1].value!=null?h('line',{x1:x(i-1),x2:x(i),y1:y(points[i-1].value),y2:y(p.value),stroke:'#eee',strokeWidth:1.6}):null,
+            h('circle',{cx:x(i),cy:p.value==null?51:y(p.value),r:p.key===day?4:p.value==null?1.5:2.6,fill:p.value==null?'#636363':'#fff'}),
+            h('rect',{x:x(i)-192/(period-1),width:384/(period-1),height:60,fill:'transparent',tabIndex:0,'aria-label':titleFor(p),onPointerEnter:()=>setDay(p.key),onFocus:()=>setDay(p.key),onBlur:()=>setDay('')})))),
+        h('div',{className:'ae-muted'},t('Last reading per day. Gray dots mark missing data.','Последнее значение за день. Серые точки — нет данных.')))
+    }
+    function QuickKeys({account,onRefresh,onConnect,busy}){
+      const [data,setData]=React.useState(null),[pending,setPending]=React.useState(false),[error,setError]=React.useState('')
+      const read=()=>api('keys').then(setData).catch(()=>setError(t('Reload DSH to access saved keys.','Перезапустите DSH для доступа к сохранённым ключам.')))
+      React.useEffect(()=>{void read()},[account?.masked])
+      const change=async(action,id)=>{
+        if(pending||busy)return
+        if(action==='remember'&&!window.confirm(t('Save this key in the DSH credential store for quick switching?','Сохранить этот ключ в хранилище DSH для быстрого переключения?')))return
+        if(action==='switch'&&!data?.active&&!window.confirm(t('Switch keys? The current key is not saved for quick access.','Переключить ключ? Текущий ключ не сохранён для быстрого доступа.')))return
+        setError('');setPending(true)
+        try{
+          await api('keys/update',{method:'POST',body:JSON.stringify({action,id})})
+          if(action==='switch')await onRefresh()
+          await read()
+        }catch{setError(t('Check the key or restart DSH after updating.','Проверьте ключ или перезапустите DSH после обновления.'))}
+        finally{setPending(false)}
+      }
+      return h('div',{className:'ae-keys'},
+        h('div',{className:'ae-bar'},h('b',null,t('Saved keys','Сохранённые ключи')),h('button',{onClick:onConnect,disabled:pending},t('+ Connect another','+ Подключить другой'))),
+        data?.entries?.map(k=>h('div',{className:'ae-row',key:k.id},
+          h('button',{className:'ae-grow',disabled:pending||busy||data.active===k.id,onClick:()=>change('switch',k.id)},(data.active===k.id?'✓ ':'')+k.name+'  '+k.masked),
+          h('button',{disabled:pending||busy,onClick:()=>change('forget',k.id),'aria-label':t('Forget ','Забыть ')+k.name},t('Forget','Забыть')))),
+        data&&!data.active&&account?.configured?h('button',{className:'ae-button',disabled:pending||busy,onClick:()=>change('remember')},t('Save current key','Сохранить текущий ключ')):null,
+        h('div',{className:'ae-muted'},t('Switching affects new requests in this profile. Signing out clears all saved keys here.','Выбор действует для новых запросов всего профиля. При выходе сохранённые здесь ключи удаляются.')),
+        error&&h('div',{role:'alert',className:'ae-error'},error))
+    }
     function Section() {
       const [catalog, setCatalog] = React.useState([])
       const [selected, setSelected] = React.useState([])
@@ -121,7 +186,8 @@ window.__ModuleLoader__.load({
           .catch(error => setStateError(error.message))
           .finally(() => setStateLoading(false))
       }
-       const loadAccount = () => { setAccountLoading(true); setAccountError(''); return api('account').then(setAccount).catch(()=>{setAccount(null);setAccountError(t('Could not load account. Try again.','Не удалось загрузить аккаунт. Повторите запрос.'))}).finally(()=>setAccountLoading(false)) }
+       const accountSequence=React.useRef(0)
+      const loadAccount = () => { const seq=++accountSequence.current; setAccountLoading(true); setAccountError(''); return api('account').then(data=>{if(seq!==accountSequence.current)return;setAccount(data);window.dispatchEvent(new CustomEvent('aestria-account-changed',{detail:{balance:data.balance,currency:data.currency}}))}).catch(()=>{if(seq!==accountSequence.current)return;setAccount(null);setAccountError(t('Could not load account. Try again.','Не удалось загрузить аккаунт. Повторите запрос.'))}).finally(()=>{if(seq===accountSequence.current)setAccountLoading(false)}) }
       const loadCatalog = () => {
         setCatalogLoading(true); setCatalogError('')
         return api('catalog').then(list => { setCatalog([...new Map(list.models.map(m=>[m.id,m])).values()]); setCatalogError('') })
@@ -134,7 +200,6 @@ window.__ModuleLoader__.load({
       const term=query.trim().toLowerCase()
       const chosen=selected.filter(id=>catalogIds.has(id)).map(id=>byId.get(id))
       const extras=selected.filter(id=>!catalogIds.has(id))
-      const move=(id,delta)=>setSelected(before=>{const at=before.indexOf(id),to=at+delta;if(at<0||to<0||to>=before.length)return before;const after=[...before];after.splice(to,0,after.splice(at,1)[0]);return after})
       const toggle=id=>setSelected(before=>before.includes(id)?before.filter(x=>x!==id):[...before,id])
       const dirty=!same(selected,original)
       const save=async()=>{if(!selected.length&&!window.confirm(t('Remove every Aestria model from the picker?','Убрать все модели Aestria из пикера?')))return;setSaving(true);setStatus(t('Saving…','Сохранение…'));try{const result=await api('models',{method:'POST',body:JSON.stringify({models:selected})});setSelected(result.selected);setOriginal([...result.selected]);setStatus(t('Saved. The normal model picker uses this selection.','Сохранено. Обычный пикер использует этот выбор.'));void loadAccount()}catch(error){setStatus(`${t('Could not save','Не удалось сохранить')}: ${error.message}`)}finally{setSaving(false)}}
@@ -186,7 +251,7 @@ window.__ModuleLoader__.load({
       const signIn = authUrl
         ? h('a', {className:'ae-button primary', href:authUrl, target:'_blank', rel:'noopener noreferrer', onClick:startAuth}, t('Sign in via Aestria','Войти через Aestria'))
         : h('button', {className:'ae-button', type:'button', disabled:!prepareFailed, onClick:()=>{setPrepareFailed(false);setAttempt(n=>n+1)}}, prepareFailed?t('Retry sign-in preparation','Повторить подготовку входа'):t('Preparing sign-in…','Готовим вход…'))
-       const signout=async()=>{if(!window.confirm(t('Sign out of Aestria in DSH? The API key stays active in your Aestria account; revoke it there if needed.','Выйти из Aestria в DSH? API-ключ останется активным в аккаунте Aestria; при необходимости отзовите его там.')))return;setAuthBusy(true);setAuthStatus('');try{await api('auth/signout',{method:'POST'});setAuthStatus(t('Signed out locally. The key was not revoked on Aestria.','Вы вышли локально. Ключ не отозван на Aestria.'));await loadAccount()}catch(error){setAuthStatus(error.message);await loadAccount()}finally{setAuthBusy(false)}}
+       const signout=async()=>{if(!window.confirm(t('Sign out and clear all saved Aestria keys in DSH? They stay active on the site.','Выйти и удалить все сохранённые ключи Aestria из DSH? На сайте они останутся активными.')))return;setAuthBusy(true);setAuthStatus('');try{await api('auth/signout',{method:'POST'});setAuthStatus(t('Signed out locally. The key was not revoked on Aestria.','Вы вышли локально. Ключ не отозван на Aestria.'));await loadAccount()}catch(error){setAuthStatus(error.message);await loadAccount()}finally{setAuthBusy(false)}}
        const reasonText={ 'api-key-not-configured':t('Set AESTRIA_API_KEY in Models settings.','Укажите AESTRIA_API_KEY в настройках моделей.'), 'endpoint-not-deployed':t('Balance API is not deployed yet.','API баланса ещё не развёрнуто.'), 'missing-scope':t('This key needs account:read scope.','Ключу нужен доступ account:read.'), 'invalid-key':t('The configured key was rejected.','Настроенный ключ отклонён.'), 'network-error':t('Could not reach Aestria.','Не удалось связаться с Aestria.') }
        const balanceText=Number.isSafeInteger(account?.balance)?new Intl.NumberFormat(ru?'ru-RU':'en-US',{style:'currency',currency:account.currency||'USD'}).format(account.balance/100):'—'
         const money=cents=>Number.isSafeInteger(cents)?new Intl.NumberFormat(ru?'ru-RU':'en-US',{style:'currency',currency:account?.currency||'USD'}).format(cents/100):'—'
@@ -195,6 +260,7 @@ window.__ModuleLoader__.load({
         const remaining=hasLimit?Math.max(0,keyInfo.limitCents-keyInfo.spentCents):null
         const spent=Number.isSafeInteger(keyInfo?.spentCents)?keyInfo.spentCents:null
         const today=Number.isSafeInteger(keyInfo?.todayCents)?keyInfo.todayCents:null
+      const [keysOpen,setKeysOpen]=React.useState(false)
       const [tab,setTab]=React.useState('all'),[brand,setBrand]=React.useState(''),[menu,setMenu]=React.useState(false)
       const rate=useRate(true)
       React.useEffect(()=>{
@@ -205,7 +271,7 @@ window.__ModuleLoader__.load({
         return ()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape)}
       },[menu])
       const connected=account?.configured&&Number.isSafeInteger(account.balance)
-      const hero=h('div',{className:'ae-hero'},h(Mark,{size:32}),h('h2',null,'Aestria'),h('small',null,'v0.2.10'),
+      const hero=h('div',{className:'ae-hero'},h(Mark,{size:32}),h('h2',null,'Aestria'),h('small',null,'v'+currentVersion),
         h('span',{className:'ae-grow'}),h('span',{className:'ae-state'+(connected?' online':'')},connected?t('Connected','Подключено'):accountLoading?t('Checking…','Проверка…'):account?.configured||accountError?t('Check access','Проверьте доступ'):t('Signed out','Нет подключения')))
       const metric=(label,value,extra)=>h('div',{className:'ae-metric'},h('span',{className:'ae-muted'},label),h('b',null,value),extra)
       const metrics=h('div',{className:'ae-metrics'},metric(t('Today','Сегодня'),money(today)),metric(t('Spent on key','Расход ключа'),money(spent)),
@@ -214,42 +280,157 @@ window.__ModuleLoader__.load({
       const actionsMenu=h('div',{className:'ae-account-key',ref:menuRef},glyph('key'),h('span',{className:'ae-grow'},keyInfo?.name||t('API key','API-ключ')),h('span',{className:'ae-muted'},account?.masked||'—'),
         h('button',{className:'ae-icon',onClick:()=>setMenu(!menu),'aria-expanded':menu,'aria-label':t('Account menu','Меню аккаунта')},glyph('more')),
         menu&&h('div',{className:'ae-keymenu'},external('https://aestria.net/settings#keys',t('Manage keys','Управление ключами')),external('https://aestria.net/settings',t('My account','Личный кабинет')),
+          h('button',{onClick:()=>{setKeysOpen(!keysOpen);setMenu(false)}},t('Quick switch','Быстрый выбор')),
           h('button',{onClick:()=>{setSwitching(true);setMenu(false)}},t('Change key','Сменить ключ')),
-          h('button',{disabled:authBusy,onClick:()=>{setMenu(false);setSwitching(false);setWaiting(false);signout()}},t('Sign out','Выйти'))))
+          h('button',{disabled:authBusy,onClick:()=>{setMenu(false);setKeysOpen(false);setSwitching(false);setWaiting(false);signout()}},t('Sign out','Выйти'))))
       const refresh=h('button',{className:'ae-icon',disabled:accountLoading,onClick:loadAccount,title:t('Refresh','Обновить'),'aria-label':t('Refresh','Обновить')},glyph('refresh'))
       const accountCard=!account&&accountLoading?h('section',{className:'ae-wallet ae-pending',role:'status'},h('i'),t('Loading account…','Загружаем аккаунт…')):h('section',{className:'ae-wallet'},connected&&h('img',{className:'ae-watermark',alt:'',src:glassLarge}),
         h('div',{className:'ae-muted'},account?.configured?t('Available balance','Доступный баланс'):t('Aestria account','Аккаунт Aestria')),
         account?.configured&&h('div',{className:'ae-total'},h('strong',null,balanceText),connected&&rate&&account.currency==='USD'?h('small',null,rubles(account.balance/100,rate)):null),
+        account&&!account.configured&&h('div',{className:'ae-welcome'},h(Mark,{size:40}),h('div',null,h('h3',null,t('Connect Aestria','Подключите Aestria')),h('p',{className:'ae-muted'},t('Choose your API key on the website to see your balance and use models in chat.','Выберите API-ключ на сайте, чтобы видеть баланс и использовать модели в чате.')))),
         h('div',{className:'ae-actions',style:{marginTop:12}},account?.configured?external('https://aestria.net/wallet#topup-h',t('Top up','Пополнить'),'ae-button primary'):account?signIn:null,refresh),
         (accountError||account?.configured&&account.reason)&&h('div',{className:'ae-info ae-error',role:'alert'},accountError||reasonText[account.reason]||t('Balance unavailable','Баланс недоступен')),
-        account?.configured&&metrics,account?.configured&&actionsMenu,
+        account?.configured&&metrics,connected&&h(History,{daily:account.daily}),account?.configured&&actionsMenu,
+        keysOpen&&account?.configured&&h(QuickKeys,{account,onRefresh:loadAccount,onConnect:()=>setSwitching(true),busy:authBusy||waiting}),
         switching&&account?.configured&&h('div',{className:'ae-info'},h('p',null,t('Choose a different key on Aestria. Your current key stays active until you confirm.','Выберите другой ключ на сайте. Текущий останется подключён до подтверждения.')),h('div',{className:'ae-actions'},signIn,h('button',{className:'ae-button',onClick:()=>{setSwitching(false);setWaiting(false);setAuthStatus('')}},t('Cancel','Отмена')))),
         authStatus&&h('div',{className:'ae-info ae-muted',role:'status'},authStatus))
       const company=m=>{const id=m.id.toLowerCase(),key=modelBrandFamilies.find(([re])=>re.test(id))?.[1]||brandFiles[String(m.brand||'').toLowerCase()];return ({openai:'OpenAI',anthropic:'Anthropic',google:'Google',deepseek:'DeepSeek',qwen:'Alibaba',alibaba:'Alibaba',zhipu:'Zhipu',xai:'xAI',moonshot:'Moonshot',minimax:'MiniMax','tencent-hy':'Tencent'})[key]||m.brand||t('Other','Другие')}
       const selectedSet=new Set(selected), brands=[...new Set(catalog.map(company))].sort()
+      const [prefs,changePrefs]=React.useState(()=>{
+        try{return JSON.parse(localStorage.getItem('aestria:model-display:v3'))||{}}catch{return {}}
+      })
+      const favorites=new Set(Array.isArray(prefs.stars)?prefs.stars:[])
+      function preference(delta){
+        const next={...prefs,...delta};changePrefs(next)
+        try{localStorage.setItem('aestria:model-display:v3',JSON.stringify(next))}catch{}
+      }
+      const [sort,setSort]=React.useState('manual'),[folded,setFolded]=React.useState([])
+      const [resetting,setResetting]=React.useState(false),[info,setInfo]=React.useState(null)
+      const more=React.useRef(null),tip=React.useRef(null),hover=React.useRef(null),origin=React.useRef(null)
+      const busy=stateLoading||catalogLoading||saving||resetting||!!stateError||!!catalogError
+      const modes=[['manual',t('Manual order','Мой порядок')],['popular',t('Most used · 24h','Популярность · 24 ч')],['cheap',t('Lowest input price','Цена входа')],['fast',t('Fastest TTFT','Скорость')],['new',t('Newest first','Дата выпуска')],['stable',t('Highest reliability','Надёжность')]]
+      function rank(m){
+        const value=({popular:m.popularity,cheap:m.priceUnit==='usd_per_1m'?m.inputUsdPerM:null,fast:m.ttftMs,new:m.releaseDate?Date.parse(m.releaseDate):null,stable:m.successPct})[sort]
+        if(!Number.isFinite(value)||(sort==='fast'&&value<=0))return Infinity
+        return sort==='cheap'||sort==='fast'?value:-value
+      }
       const match=m=>(!brand||brand===company(m))&&[m.id,m.label,pretty(m),company(m)].join(' ').toLowerCase().includes(term)
       const visible=[...(tab==='available'?[]:chosen),...(tab==='selected'?[]:catalog.filter(m=>!selectedSet.has(m.id)))].filter(match)
+      visible.sort((a,b)=>Number(favorites.has(b.id))-Number(favorites.has(a.id))||rank(a)-rank(b))
+      const groups=new Map()
+      for(const m of visible){const key=prefs.group?company(m):'';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(m)}
+      const collapsed=key=>!!(prefs.group&&!term&&!brand&&folded.includes(key))
       const outside=tab==='available'||brand?[]:extras.filter(id=>id.toLowerCase().includes(term))
-      function reorder(id,target){setSelected(prev=>{const from=prev.indexOf(id),to=prev.indexOf(target);if(from<0||to<0||from===to)return prev;const next=[...prev];next.splice(to,0,next.splice(from,1)[0]);return next})}
+      const scope=new Set(visible.filter(m=>!collapsed(company(m))).map(m=>m.id))
+      function bulk(op){
+        if(busy)return
+        more.current.open=false
+        setStatus('')
+        if(op==='defaults'){
+          setResetting(true)
+          api('defaults').then(({selected:ids})=>{
+            if(!Array.isArray(ids)||!ids.length||!ids.some(id=>catalogIds.has(id)))throw Error()
+            setSelected([...new Set([...ids.filter(id=>catalogIds.has(id)),...extras])])
+            setTab('all');setQuery('');setBrand('');setSort('manual');setFolded([])
+          }).catch(()=>setStatus(t('Could not load defaults. Selection unchanged.','Не удалось загрузить стандартный набор. Выбор сохранён.'))).finally(()=>setResetting(false))
+        }else if(op==='orphans')setSelected(selected.filter(id=>catalogIds.has(id)))
+        else if(op==='add')setSelected([...new Set([...selected,...scope])])
+        else setSelected(selected.filter(id=>!scope.has(id)))
+      }
+      function closeInfo(){clearTimeout(hover.current);setInfo(null)}
+      function delayedClose(){clearTimeout(hover.current);hover.current=setTimeout(closeInfo,180)}
+      function preview(m,el,delay){
+        clearTimeout(hover.current)
+        const show=()=>{if(el.isConnected){origin.current=el;setInfo(m)}}
+        if(delay)hover.current=setTimeout(show,280);else show()
+      }
+      React.useEffect(()=>{
+        const dismiss=e=>{
+          if(more.current&&!more.current.contains(e.target))more.current.open=false
+          if(!tip.current?.contains(e.target)&&!origin.current?.contains(e.target))closeInfo()
+        }
+        const escape=e=>{if(e.key==='Escape'){if(more.current)more.current.open=false;closeInfo()}}
+        document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',escape)
+        return ()=>{clearTimeout(hover.current);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape)}
+      },[])
+      React.useLayoutEffect(()=>{
+        if(!info||!tip.current)return
+        const el=tip.current
+        const anchor=origin.current.getBoundingClientRect()
+        const box=el.getBoundingClientRect()
+        el.style.left=Math.max(8,Math.min(anchor.left,window.innerWidth-box.width-8))+'px'
+        el.style.top=Math.max(8,Math.min(anchor.bottom+box.height+12<window.innerHeight?anchor.bottom+4:anchor.top-box.height-4,window.innerHeight-box.height-8))+'px'
+        const scroll=e=>{if(!el.contains(e.target))closeInfo()}
+        window.addEventListener('resize',closeInfo);window.addEventListener('scroll',scroll,true)
+        return ()=>{window.removeEventListener('resize',closeInfo);window.removeEventListener('scroll',scroll,true)}
+      },[info])
+      function previewCard(m){
+        const fact=(label,value)=>h('div',{className:'ae-fact'},label,h('b',null,value))
+        const yes=v=>v===true?t('Yes','Да'):v===false?t('No','Нет'):'—'
+        return h('div',{ref:tip,className:'ae-facts',role:'group','aria-label':pretty(m),onMouseEnter:()=>clearTimeout(hover.current),onMouseLeave:delayedClose,onFocus:()=>clearTimeout(hover.current),onBlur:delayedClose},
+          h('strong',null,pretty(m)),h('div',{className:'ae-metadata'},m.id),priceLabel(m)&&h('p',null,priceLabel(m)),
+          fact(t('Context','Контекст'),m.contextWindow>0?count(m.contextWindow):'—'),fact('TTFT',m.ttftMs>0?(m.ttftMs/1000).toFixed(1)+t(' s',' с'):'—'),
+          fact(t('Success','Успешность'),Number.isFinite(m.successPct)?m.successPct+'%':'—'),fact(t('Calls · 24h','Вызовы · 24 ч'),Number.isFinite(m.popularity)?count(m.popularity):'—'),
+          fact(t('Release','Выпуск'),m.releaseDate||'—'),fact(t('Images','Изображения'),yes(m.vision)),fact(t('Tools','Инструменты'),yes(m.tools)),fact(t('Reasoning','Рассуждения'),yes(m.reasoning)),
+          external('https://aestria.net/model?model='+encodeURIComponent(m.id),t('Open in Aestria ↗','Открыть в Aestria ↗'),'ae-facts-link'))
+      }
+      const draggable=id=>!busy&&sort==='manual'&&selectedSet.has(id)&&scope.has(id)
+      function reorder(id,target){
+        if(!draggable(id)||!draggable(target)||id===target||favorites.has(id)!==favorites.has(target))return
+        if(prefs.group&&company(byId.get(id))!==company(byId.get(target)))return
+        const inScope=x=>draggable(x)&&favorites.has(x)===favorites.has(id)&&(!prefs.group||company(byId.get(x))===company(byId.get(id)))
+        const subset=selected.filter(inScope)
+        subset.splice(subset.indexOf(target),0,subset.splice(subset.indexOf(id),1)[0])
+        let i=0;setSelected(selected.map(x=>inScope(x)?subset[i++]:x));setStatus('')
+      }
       const row=m=>{
-        const id=m.id,on=selectedSet.has(id),name=pretty(m),price=priceLabel(m)
-        return h('div',{className:'ae-item',key:id,title:id,onDragOver:e=>{if(on&&drag.current&&!saving){e.preventDefault();e.currentTarget.dataset.over='true'}},onDragLeave:e=>delete e.currentTarget.dataset.over,onDrop:e=>{e.preventDefault();delete e.currentTarget.dataset.over;if(on&&drag.current&&!saving)reorder(drag.current,id);drag.current=null}},
-          on?h('button',{className:'ae-handle',title:t('Drag or use arrow keys','Перетащите или используйте стрелки'),'aria-label':t('Reorder ','Переместить ')+name,draggable:!saving,disabled:saving,onDragStart:e=>{drag.current=id;e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move'},onDragEnd:()=>{drag.current=null},onKeyDown:e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();move(id,e.key==='ArrowUp'?-1:1)}}},glyph('grip')):null,
-          brandIcon(m),h('div',{className:'ae-grow'},h('div',{className:'ae-title'},name),price&&h('div',{className:'ae-price'},price)),
-          h('button',{className:'ae-switch',role:'switch','aria-checked':on,'aria-label':name,disabled:saving||stateLoading||!!stateError,onClick:()=>toggle(id)},h('i')))
+        const id=m.id,on=selectedSet.has(id),name=pretty(m),price=priceLabel(m),known=catalogIds.has(id),starred=favorites.has(id)
+        const pin=()=>{starred?favorites.delete(id):favorites.add(id);preference({stars:[...favorites]})}
+        return h('div',{className:'ae-item',key:id,onDragOver:e=>{if(draggable(id)&&drag.current){e.preventDefault();e.currentTarget.dataset.over='true'}},onDragLeave:e=>delete e.currentTarget.dataset.over,onDrop:e=>{e.preventDefault();delete e.currentTarget.dataset.over;if(drag.current)reorder(drag.current,id);drag.current=null}},
+          draggable(id)?h('button',{className:'ae-handle',title:t('Drag or use arrow keys','Перетащите или используйте стрелки'),'aria-label':t('Reorder ','Переместить ')+name,draggable:true,onDragStart:e=>{closeInfo();drag.current=id;e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move'},onDragEnd:()=>{drag.current=null},onKeyDown:e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){
+            e.preventDefault();const subset=selected.filter(x=>draggable(x)&&favorites.has(x)===starred&&(!prefs.group||company(byId.get(x))===company(m)))
+            reorder(id,subset[subset.indexOf(id)+(e.key==='ArrowUp'?-1:1)])
+          }}},glyph('grip')):null,
+          brandIcon(m),known?h('a',{className:'ae-grow ae-preview',href:'https://aestria.net/model?model='+encodeURIComponent(id),target:'_blank',rel:'noopener noreferrer',onMouseEnter:e=>preview(m,e.currentTarget,true),onMouseLeave:delayedClose,onFocus:e=>preview(m,e.currentTarget,false),onBlur:delayedClose},h('div',{className:'ae-title'},name),price&&!prefs.compact&&h('div',{className:'ae-price'},price)):h('span',{className:'ae-grow ae-title',title:id},id),
+          known&&h('button',{className:'ae-pin','aria-label':t('Favorite ','В избранное ')+name,'aria-pressed':starred,onClick:pin},h('svg',{width:16,height:16,viewBox:'0 0 24 24',fill:starred?'currentColor':'none',stroke:'currentColor',strokeWidth:1.65,strokeLinejoin:'round','aria-hidden':true},h('path',{d:'m12 3 3 6 7 1-5 5 1 7-6-3.5L6 22l1-7-5-5 7-1z'}))),
+          h('button',{className:'ae-switch',role:'switch','aria-checked':on,'aria-label':name,disabled:busy,onClick:()=>{toggle(id);setStatus('')}},h('i')))
       }
       const tabs=[['all',t('All','Все')],['selected',t('Selected','Выбранные')],['available',t('Available','Доступные')]]
       const summary=catalogLoading||stateLoading?t('Loading…','Загрузка…'):catalogError||stateError?'':`${chosen.length} / ${catalog.length}`+(extras.length?t(` · ${extras.length} outside catalog`,` · вне каталога: ${extras.length}`):'')
-      const list=h('section',{className:'ae-library'},h('div',{className:'ae-bar'},h('h3',null,t('Models','Модели')),h('span',{className:'ae-muted'},summary)),
+      const optionsMenu=h('details',{ref:more,className:'ae-model-actions'},h('summary',{'aria-label':t('Model actions','Действия с моделями')},glyph('more')),
+        h('div',{className:'ae-keymenu'},h('span',{className:'ae-muted'},t('Filtered models','По фильтру')+' · '+scope.size),
+        h('button',{disabled:busy||!visible.some(m=>scope.has(m.id)&&!selectedSet.has(m.id)),onClick:()=>bulk('add')},t('Select all shown','Выбрать все видимые')),
+        h('button',{disabled:busy||!chosen.some(m=>scope.has(m.id)),onClick:()=>bulk('clear')},t('Deselect shown','Снять выбор с видимых')),
+        h('button',{'aria-pressed':!!prefs.compact,onClick:()=>preference({compact:!prefs.compact})},t('Compact list','Компактный список')),
+        h('button',{'aria-pressed':!!prefs.group,onClick:()=>{preference({group:!prefs.group});setFolded([])}},t('Group by company','Группы по компаниям')),
+        h('button',{disabled:busy,onClick:()=>bulk('defaults')},t('Restore defaults','Стандартный набор')),
+        h('button',{disabled:busy||!extras.length,onClick:()=>bulk('orphans')},t('Remove outside catalog','Убрать вне каталога')+' · '+extras.length)))
+      const list=h('section',{className:'ae-library'},h('div',{className:'ae-bar'},h('h3',null,t('Models','Модели')),h('span',{className:'ae-muted ae-grow'},summary),optionsMenu),
         (stateError||catalogError)&&h('div',{className:'ae-info ae-error'},stateError||catalogError,h('button',{className:'ae-button',onClick:()=>{if(stateError)loadState();if(catalogError)loadCatalog()}},t('Retry','Повторить'))),
-        h('div',{className:'ae-toolbar'},h('input',{type:'search',placeholder:t('Search by name or ID','Поиск по названию или ID'),'aria-label':t('Search','Поиск'),value:query,onChange:e=>setQuery(e.target.value)}),
-          h('select',{value:brand,'aria-label':t('Company','Компания'),onChange:e=>setBrand(e.target.value)},h('option',{value:''},t('All companies','Все компании')),brands.map(x=>h('option',{key:x,value:x},x)))),
+        h('div',{className:'ae-toolbar'},h('input',{type:'search',placeholder:t('Search by name or ID','Название или ID'),'aria-label':t('Search','Поиск'),value:query,onChange:e=>setQuery(e.target.value)}),
+          h('select',{value:brand,'aria-label':t('Company','Компания'),onChange:e=>setBrand(e.target.value)},h('option',{value:''},t('All companies','Все компании')),brands.map(x=>h('option',{key:x,value:x},x))),
+          h('select',{value:sort,'aria-label':t('Sort','Сортировка'),onChange:e=>setSort(e.target.value)},modes.map(([key,val])=>h('option',{key,value:key},val)))),
         h('div',{className:'ae-tabs'},tabs.map(([id,label])=>h('button',{key:id,'aria-pressed':tab===id,onClick:()=>setTab(id)},label))),
-        h('div',{className:'ae-list',key:tab+brand+term},visible.map(row),outside.length&&!catalogError&&!catalogLoading?h('div',{className:'ae-group'},t('Outside catalog','Вне каталога')):null,
-         !catalogError&&!catalogLoading&&outside.map(id=>row({id,label:id})),!visible.length&&!outside.length&&!catalogLoading&&!catalogError?h('div',{className:'ae-empty'},t('No matching models','Нет подходящих моделей')):null),
-        dirty&&h('div',{className:'ae-save'},h('span',{className:'ae-muted'},t('Selected: ','Выбрано: ')+selected.length),h('button',{className:'ae-button',disabled:saving,onClick:cancel},t('Cancel','Отмена')),h('button',{className:'ae-button primary',disabled:saving||stateLoading||!!stateError||catalogLoading||!!catalogError,onClick:save},saving?t('Saving…','Сохранение…'):t('Save','Сохранить'))),
-        status&&h('p',{role:'status',className:'ae-muted'},status))
-      return h('section',{className:'ae-section'},hero,accountCard,list)
+        h('div',{className:'ae-list'+(prefs.compact?' ae-compact':''),key:tab+brand+term+sort},
+          catalogLoading||stateLoading||resetting?h('div',{className:'ae-skeleton',role:'status','aria-label':t('Loading models','Загрузка моделей')},[1,2,3].map(n=>h('i',{key:n}))):!catalogError&&!stateError&&h(React.Fragment,null,
+          Array.from(groups,([key,items])=>h(React.Fragment,{key},key&&!term&&!brand&&h('button',{className:'ae-fold','aria-expanded':!collapsed(key),onClick:()=>setFolded(prev=>prev.includes(key)?prev.filter(x=>x!==key):[...prev,key])},key+' · '+items.length,h('span',{'aria-hidden':true},collapsed(key)?'⌄':'⌃')),!collapsed(key)&&items.map(row))),
+          outside.length?h('div',{className:'ae-group'},t('Outside catalog','Вне каталога')):null,
+          outside.map(id=>row({id,label:id})),!visible.length&&!outside.length?h('div',{className:'ae-empty'},t('No matching models','Нет подходящих моделей')):null)),
+        dirty&&h('div',{className:'ae-save'},h('span',{className:'ae-muted'},t('Selected: ','Выбрано: ')+chosen.length+(extras.length?` + ${extras.length}`:'')),h('button',{className:'ae-button',disabled:busy,onClick:cancel},t('Cancel','Отмена')),h('button',{className:'ae-button primary',disabled:busy,onClick:save},saving?t('Saving…','Сохранение…'):t('Save','Сохранить'))),
+        status&&h('p',{role:'status',className:'ae-muted'},status),info&&previewCard(info),
+        h('style',null,`
+          .ae-library .ae-bar .ae-grow{text-align:right}.ae-library .ae-toolbar{gap:8px;margin:8px 0}.ae-section .ae-library .ae-toolbar select{max-width:31%;padding:0 8px}
+          .ae-model-actions{position:relative}.ae-model-actions summary,.ae-section .ae-pin{display:grid;place-items:center;width:32px;height:32px;cursor:pointer;flex:none;color:var(--dim);list-style:none;border-radius:8px}.ae-model-actions summary::-webkit-details-marker{display:none}
+          .ae-model-actions summary:hover,.ae-section .ae-pin:hover,.ae-section .ae-fold:hover{color:var(--fg);background:var(--soft)}.ae-section .ae-pin[aria-pressed=true]{color:white}
+          .ae-section .ae-model-actions .ae-keymenu{width:220px;max-height:48vh;overflow:auto;padding:8px}.ae-model-actions .ae-muted{padding:4px 8px}.ae-model-actions .ae-keymenu button{padding:8px}.ae-model-actions button[aria-pressed=true]::after{content:'✓';float:right}
+          .ae-section .ae-fold{width:100%;display:flex;justify-content:space-between;align-items:center;padding:8px;font-weight:600;border-bottom:1px solid var(--edge)}.ae-section .ae-compact .ae-item{padding-block:4px}
+          .ae-section .ae-preview{display:block;min-width:0}.ae-section .ae-preview:hover .ae-title{text-decoration:underline;text-underline-offset:3px}
+          .ae-facts{position:fixed;z-index:10000;max-height:calc(100vh - 24px);overflow:auto;width:min(280px,calc(100vw - 24px));border:1px solid var(--edge);background:#141414;border-radius:16px;padding:16px;box-shadow:0 12px 32px #0007;font-size:14px;overflow-wrap:anywhere;line-height:1.4}
+          .ae-facts p,.ae-facts .ae-metadata{color:var(--dim);font-size:13px;margin:4px 0 8px}.ae-fact{display:flex;justify-content:space-between;gap:8px;color:var(--dim);padding:2px 0}.ae-fact b{font-weight:500;color:var(--fg)}.ae-facts-link{display:block;margin-top:8px;padding-top:8px;border-top:1px solid var(--edge)}
+          .ae-skeleton i{display:block;height:32px;border-radius:8px;margin:8px;background:var(--soft)}.ae-skeleton i:nth-child(2){width:74%}
+          @container(max-width:415px){.ae-section .ae-library .ae-toolbar select{width:calc(50% - 4px);max-width:none;flex:1}.ae-section .ae-library .ae-toolbar input{flex-basis:100%}.ae-section .ae-item{gap:4px}.ae-section .ae-pin{width:24px}.ae-library .ae-bar{gap:4px}}
+        `))
+      return h('section',{className:'ae-section'},hero,h(ReleaseNotice),accountCard,list,h(DockSettings))
     }
      function ModelsCard(){return h('div',{className:'ae-card ae-shortcut',style:{marginTop:12}},h('div',{className:'ae-row'},h('span',{className:'ae-badge',style:{width:32,height:32,borderRadius:8}},h(Mark,{size:19})),h('div',{className:'ae-grow'},h('div',{className:'ae-title'},'Aestria'),h('div',{className:'ae-muted'},t('Manage models and account in Settings → Aestria.','Управление моделями и аккаунтом: Настройки → Aestria.'))),h('a',{className:'ae-button',href:'#/settings/aestria',style:{textDecoration:'none'}},t('Open','Открыть'))))}
     // Compact dock chip: 12px detail type, one neutral ramp from theme tokens.
@@ -260,31 +441,142 @@ window.__ModuleLoader__.load({
     const money = n => typeof n === 'number' && Number.isFinite(n) ? `${n.toLocaleString(ru?'ru-RU':'en-US',{minimumFractionDigits:2,maximumFractionDigits:4})} $` : '—'
     const moneyShort = n => n>0 && n<0.005 ? money(n) : typeof n === 'number' && Number.isFinite(n) ? `${n.toLocaleString(ru?'ru-RU':'en-US',{minimumFractionDigits:2,maximumFractionDigits:2})} $` : '—'
     const count = n => Number(n || 0).toLocaleString(ru?'ru-RU':'en-US')
+    const dockKey='aestria.dock.v1'
+    const dockEvent='aestria-dock-preferences'
+    const dockDefaults={mode:'spend',currency:'USD',alerts:true,low:2,critical:0.5}
+    function readDockPrefs(){
+      try{
+        const p=JSON.parse(localStorage.getItem(dockKey))
+        if(!p)return dockDefaults
+        const valid=[p.low,p.critical].every(n=>Number.isFinite(n)&&n>=0&&n<=1000000)&&p.low>p.critical
+        return {mode:['balance','both'].includes(p.mode)?p.mode:'spend',currency:p.currency==='RUB'?'RUB':'USD',alerts:p.alerts!==false,
+          low:valid?p.low:dockDefaults.low,critical:valid?p.critical:dockDefaults.critical}
+      }catch{return dockDefaults}
+    }
+    function useDockPrefs(){
+      const [prefs,setPrefs]=React.useState(readDockPrefs)
+      React.useEffect(()=>{
+        const change=e=>setPrefs(e.detail)
+        const sync=e=>{if(!e.key||e.key===dockKey)setPrefs(readDockPrefs())}
+        window.addEventListener(dockEvent,change);window.addEventListener('storage',sync)
+        return ()=>{window.removeEventListener(dockEvent,change);window.removeEventListener('storage',sync)}
+      },[])
+      return prefs
+    }
+    const dockCss=`
+      .ae-section .ae-dock-settings{background:var(--surface);border:1px solid var(--edge);border-radius:20px;padding:16px;display:grid;gap:12px}
+      .ae-dock-settings .ae-dock-fields{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,.6fr);gap:12px}
+      .ae-dock-settings label{display:grid;gap:4px;color:var(--dim);font-size:14px;min-width:0}
+      .ae-section .ae-dock-settings :is(select,input){width:100%;min-width:0;height:40px;padding:0 8px;border:1px solid var(--edge);border-radius:12px;background:#101010;color:var(--fg);font-size:14px}
+      .ae-dock-settings .ae-bar{border-top:1px solid var(--edge);padding-top:8px}
+      .ae-dock-settings .ae-dock-limits{grid-template-columns:repeat(2,minmax(0,1fr))}
+      @container(max-width:360px){.ae-dock-settings .ae-dock-fields{grid-template-columns:1fr}}
+      .ae-spend-anchor .ae-spend-pill{border:0;background:transparent;padding:0;font:inherit;color:inherit}
+      .ae-spend-anchor .ae-spend-pill:focus-visible{outline:2px solid currentColor;border-radius:6px}
+      .ae-spend-anchor[data-warning=low]{--alert:#ffd16c}.ae-spend-anchor[data-warning=critical]{--alert:#ff9292}
+      .ae-spend-anchor[data-warning] .ae-spend-amount,.ae-spend-anchor .ae-spend-warning{color:var(--alert);font-weight:600}
+      .ae-spend-anchor[data-warning] .ae-spend-pill{background:#191919;border-radius:8px;padding:0 6px}
+      .ae-spend-anchor .ae-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+      .ae-spend-anchor .ae-pop-foot{gap:8px;flex-wrap:wrap}
+    `
+    function DockSettings(){
+      const prefs=useDockPrefs()
+      const [limits,setLimits]=React.useState([String(prefs.low),String(prefs.critical)])
+      const [localError,setError]=React.useState(false)
+      React.useEffect(()=>{setLimits([String(prefs.low),String(prefs.critical)])},[prefs.low,prefs.critical])
+      const [low,critical]=limits.map(n=>Number(n.replace(',','.')))
+      const valid=limits.every(n=>/^\d+(?:[.,]\d{1,2})?$/.test(n))&&low>critical&&low<=1000000
+      function change(patch){
+        const next={...prefs,...patch}
+        try{localStorage.setItem(dockKey,JSON.stringify(next));setError(false)}catch{setError(true)}
+        window.dispatchEvent(new CustomEvent(dockEvent,{detail:next}))
+      }
+      const choice=(label,k,values)=>h('label',null,label,h('select',{value:prefs[k],onChange:e=>change({[k]:e.target.value})},values.map(([value,text])=>h('option',{key:value,value},text))))
+      const limit=(label,i)=>h('label',null,label,h('input',{type:'text',inputMode:'decimal',maxLength:10,value:limits[i],'aria-invalid':!valid,onChange:e=>setLimits(limits.map((n,j)=>i===j?e.target.value:n)),onBlur:()=>{if(valid&&(low!==prefs.low||critical!==prefs.critical))change({low,critical})},onKeyDown:e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape')setLimits([String(prefs.low),String(prefs.critical)])}}))
+      const alertsLabel=t('Balance alerts','Предупреждения о балансе')
+      return h('section',{className:'ae-dock-settings'},h('h3',null,t('Chat indicator','Индикатор в чате')),
+        h('div',{className:'ae-dock-fields'},choice(t('Show','Показывать'),'mode',[
+          ['spend',t('Session cost','Расход сессии')],['balance',t('Balance','Баланс')],['both',t('Cost and balance','Расход и баланс')]]),
+          choice(t('Currency','Валюта'),'currency',[['USD','$ · USD'],['RUB','₽ · RUB']])),
+        h('div',{className:'ae-bar'},alertsLabel,h('button',{className:'ae-switch',type:'button',role:'switch','aria-checked':prefs.alerts,'aria-label':alertsLabel,onClick:()=>change({alerts:!prefs.alerts})},h('i'))),
+        prefs.alerts&&h('div',{className:'ae-dock-fields ae-dock-limits'},limit(t('Low, USD','Низкий, USD'),0),limit(t('Critical, USD','Критический, USD'),1)),
+        prefs.alerts&&!valid&&h('span',{role:'alert',className:'ae-error'},t('Use amounts from $0 to $1,000,000. Critical must be below low.','Укажите суммы от 0 до 1 000 000 USD. Критический порог должен быть ниже первого.')),
+        localError&&h('span',{role:'alert',className:'ae-error'},t('Settings apply only until you reload.','Настройки действуют до перезагрузки.')))
+    }
+    // Share a single in-flight request and only retain the balance, never the account object.
+    const dockSubscribers=new Set()
+    let dockSnapshot=null,dockLast=0,dockPending=null,dockTimer
+    function updateDockBalance(data){
+      dockLast=Date.now()
+      dockSnapshot=Number.isSafeInteger(data?.balance)&&data.balance>=0&&(!data.currency||data.currency==='USD')?data.balance:null
+      dockSubscribers.forEach(notify=>notify(dockSnapshot))
+    }
+    function refreshDockBalance(){
+      if(document.hidden||!dockSubscribers.size||dockPending)return
+      if(Date.now()-dockLast<30000){scheduleDockBalance();return}
+      const pending=api('account');dockPending=pending
+      pending.catch(()=>null).then(data=>{
+        if(dockPending!==pending)return
+        dockPending=null;updateDockBalance(data);scheduleDockBalance()
+      })
+    }
+    function scheduleDockBalance(){
+      clearTimeout(dockTimer)
+      if(dockSubscribers.size&&!document.hidden)dockTimer=setTimeout(refreshDockBalance,Math.max(1000,dockLast+60000-Date.now()))
+    }
+    function onDockAccount(e){
+      dockPending=null;clearTimeout(dockTimer);updateDockBalance(e.detail)
+      if(!e.detail||!Object.hasOwn(e.detail,'balance')){dockLast=0;refreshDockBalance()}else scheduleDockBalance()
+    }
+    function useDockBalance(enabled){
+      const [balance,setBalance]=React.useState(null)
+      React.useEffect(()=>{
+        if(!enabled){setBalance(null);return}
+        if(!dockSubscribers.size){window.addEventListener('aestria-account-changed',onDockAccount);document.addEventListener('visibilitychange',refreshDockBalance)}
+        dockSubscribers.add(setBalance);setBalance(dockSnapshot)
+        const firstRead=setTimeout(refreshDockBalance,150)
+        return ()=>{
+          clearTimeout(firstRead);dockSubscribers.delete(setBalance)
+          if(!dockSubscribers.size){clearTimeout(dockTimer);dockPending=null;dockLast=0;dockSnapshot=null;window.removeEventListener('aestria-account-changed',onDockAccount);document.removeEventListener('visibilitychange',refreshDockBalance)}
+        }
+      },[enabled]);return balance
+    }
     function SpendPill({sessionId}) {
-      const [spend,setSpend] = React.useState(null)
+      const [rawSpend,setSpend] = React.useState(null)
       const [expanded,setExpanded] = React.useState(false)
       const [open,setOpen] = React.useState(false)
-      const rate=useRate(open)
-      const [wallet,setWallet]=React.useState(null)
-      React.useEffect(()=>{
-        if(!open)return
-        let live=true;setWallet(null)
-        const timer=setTimeout(()=>api('account').then(data=>{if(live)setWallet(data)}).catch(()=>{}),250)
-        return ()=>{live=false;clearTimeout(timer)}
-      },[open,sessionId])
+      const prefs=useDockPrefs()
+      const showBalance=prefs.mode!=='spend'
+      const showSpend=prefs.mode!=='balance'
+      const balance=useDockBalance(open||showBalance||prefs.alerts)
+      const rate=useRate(open||prefs.currency==='RUB')
+      const spend=rawSpend||{models:{},pricedEvents:0,unpricedEvents:0}
+      const calls=spend.pricedEvents+spend.unpricedEvents
+      const warning=!prefs.alerts||balance===null?null:balance<=Math.round(prefs.critical*100)?'critical':balance<=Math.round(prefs.low*100)?'low':null
+      const warningText=warning==='critical'?t('Critically low balance','Критически низкий баланс'):warning?t('Low balance','Низкий баланс'):''
+      const format=(usd,short=true)=>prefs.currency==='RUB'&&rate&&Number.isFinite(usd)?rubles(usd,rate):(short?moneyShort:money)(usd)
+      const costText=spend.pricedEvents&&Number.isFinite(spend.estimatedUsd)?(prefs.currency==='RUB'&&rate?'':'≈ ')+format(spend.estimatedUsd):'—'
+      const balanceText=balance===null?'—':format(balance/100)
+      const chip=[showSpend&&calls?costText:null,showBalance?balanceText:null].filter(Boolean).join(' / ')
+      const chipLabel=[warningText,showSpend&&calls?t('Session cost ','Расход сессии ')+costText:null,showBalance||!calls?t('Balance ','Баланс ')+balanceText:null].filter(Boolean).join(', ')
       const anchorRef = React.useRef(null)
       const popRef = React.useRef(null)
       const closeTimer = React.useRef(null)
       React.useEffect(() => {setSpend(null);setExpanded(false);setOpen(false)},[sessionId])
       React.useEffect(() => {
-        if (!sessionId) {setSpend(null);return}
-        let active = true, timer
+        if (!sessionId || (!showSpend && !open)) return
+        let active = true, timer, busy = false
         const poll = async () => {
+          clearTimeout(timer)
+          if(document.hidden||busy||!active)return
+          busy=true
           try {const response=await fetch(`${base}spend?session=${encodeURIComponent(sessionId)}`);if(response.ok){const data=await response.json();if(active)setSpend(data)}} catch {}
-          if(active)timer=setTimeout(poll,document.hidden?15000:4000)
+          busy=false
+          if(active&&!document.hidden)timer=setTimeout(poll,4000)
         }
-        poll();return () => {active=false;clearTimeout(timer)}
-      },[sessionId])
+        document.addEventListener('visibilitychange',poll)
+        poll();return () => {active=false;clearTimeout(timer);document.removeEventListener('visibilitychange',poll)}
+      },[sessionId,showSpend||open])
       const show = () => { clearTimeout(closeTimer.current); setOpen(true) }
       const hideSoon = () => { clearTimeout(closeTimer.current); closeTimer.current = setTimeout(() => {setOpen(false);setExpanded(false)}, 120) }
       // Centered above the pill like the reference; clamped inside the nearest
@@ -324,36 +616,38 @@ window.__ModuleLoader__.load({
         window.addEventListener('resize', place)
         window.addEventListener('scroll', place, true)
         return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
-      }, [open, spend, expanded, wallet, rate])
+      }, [open, rawSpend, expanded, balance, rate, warning])
       React.useEffect(() => () => clearTimeout(closeTimer.current), [])
-      if (!spend || !(spend.pricedEvents+spend.unpricedEvents)) return null
+      if (!calls && !showBalance && !warning) return null
       const rows = Object.entries(spend.models || {}).sort((a,b)=>b[1].estimatedUsd-a[1].estimatedUsd)
       const visible = rows
       const unpricedTitle = t(`${spend.unpricedEvents} calls without a price estimate`,`${spend.unpricedEvents} вызовов без оценки`)
       const detail=(label,value,cls='')=>h('span',{className:'ae-spend-line '+cls},h('span',null,label),h('strong',null,value))
-      return h('span',{ref:anchorRef,className:'ae-spend-anchor',tabIndex:0,'aria-describedby':'ae-spend-pop',
-        onMouseEnter:show,onMouseLeave:hideSoon,onFocus:show,onBlur:e=>{if(!e.currentTarget.contains(e.relatedTarget))hideSoon()},
-        onKeyDown:event=>{if(event.key==='Escape'){setOpen(false);setExpanded(false)}else if(event.target===event.currentTarget&&['Enter',' '].includes(event.key)){event.preventDefault();show()}}},
-        h('span',{className:'ae-spend-pill',onClick:show},h(Mark,{size:12}),
-          h('span',{className:'ae-spend-amount'},'≈ ',moneyShort(spend.estimatedUsd)),
-          spend.unpricedEvents?h('span',{className:'ae-spend-unpriced',title:unpricedTitle},`· ${count(spend.unpricedEvents)}*`):null),
+      return h('span',{ref:anchorRef,className:'ae-spend-anchor','data-warning':warning||undefined,
+        onMouseEnter:show,onMouseLeave:()=>{if(!anchorRef.current?.contains(document.activeElement))hideSoon()},onFocus:show,onBlur:e=>{if(!e.currentTarget.contains(e.relatedTarget))hideSoon()},
+        onKeyDown:event=>{if(event.key==='Escape'){anchorRef.current?.querySelector('button')?.focus();setOpen(false);setExpanded(false)}}},
+        h('button',{type:'button',className:'ae-spend-pill',onClick:show,'aria-label':chipLabel,'aria-expanded':open},h(Mark,{size:12}),
+          h('span',{className:'ae-spend-amount'},warning?'! ':'',chip||balanceText),
+          showSpend&&spend.unpricedEvents?h('span',{className:'ae-spend-unpriced',title:unpricedTitle},`· ${count(spend.unpricedEvents)}*`):null),
+        h('span',{className:'ae-sr',role:'status'},warningText),
         h('span',{ref:popRef,hidden:!open,className:'ae-spend-pop',id:'ae-spend-pop',role:'group','aria-label':t('Session spend estimate','Оценка расходов сессии')},
-          detail(t('Session estimate','Оценка сессии'),'≈ '+money(spend.estimatedUsd),'ae-spend-head'),
-          rate&&Number.isFinite(spend.estimatedUsd)?detail(t('In rubles','В рублях'),rubles(spend.estimatedUsd,rate)):null,
-          detail(t('Last call','Последний вызов'),money(spend.lastUsd)),
+          warning&&h('span',{className:'ae-spend-warning'},warningText),
+          calls?detail(t('Session estimate','Оценка сессии'),spend.pricedEvents?'≈ '+money(spend.estimatedUsd):'—','ae-spend-head'):null,
+          spend.pricedEvents&&rate&&Number.isFinite(spend.estimatedUsd)?detail(t('In rubles','В рублях'),rubles(spend.estimatedUsd,rate)):null,
+          calls?detail(t('Last call','Последний вызов'),money(spend.lastUsd)):null,
           detail(t('Calls','Вызовы'),count(spend.pricedEvents+spend.unpricedEvents)),
           spend.unpricedEvents?detail(t('Unpriced','Без оценки'),count(spend.unpricedEvents)):null,
-          Number.isSafeInteger(wallet?.balance)?detail(t('Balance','Баланс'),moneyShort(wallet.balance/100)):null,
+          detail(t('Balance','Баланс'),balance===null?t('Unavailable','Недоступен'):balanceText),
           expanded&&h('span',{className:'ae-detail'},
             detail(t('Input tokens','Вход, токенов'),count(spend.inputTokens)),detail(t('Output tokens','Выход, токенов'),count(spend.outputTokens)),
             detail(t('Cache read','Чтение кэша'),count(spend.cacheReadTokens)),detail(t('Cache write','Запись кэша'),count(spend.cacheWriteTokens)),
             rows.length?h('span',{className:'ae-spend-models'},visible.map(([id,row])=>h('span',{className:'ae-spend-line',key:id},h('span',{className:'ae-spend-name',title:id},id),h('strong',null,`${count(row.calls)}× ≈ ${money(row.estimatedUsd)}${row.unpricedEvents?' *':''}`)))):null,
             h('span',{className:'ae-spend-note'},t('Catalog estimate. Cache writes use the input rate. * Unpriced calls. See billing for actual charges.','Оценка по каталогу. Запись кэша по цене входа. * Есть вызовы без оценки. Точные списания в кошельке.'))),
           h('span',{className:'ae-pop-foot'},h('button',{className:'ae-spend-toggle',type:'button','aria-expanded':expanded,onClick:()=>setExpanded(v=>!v)},expanded?t('Collapse','Свернуть'):t('Details','Подробнее')),
-          h('a',{href:'https://aestria.net/wallet',target:'_blank',rel:'noopener noreferrer'},t('Billing ↗','Кошелёк ↗')))))
+          h('a',{href:warning?'https://aestria.net/wallet#topup-h':'https://aestria.net/wallet',target:'_blank',rel:'noopener noreferrer'},warning?t('Top up ↗','Пополнить ↗'):t('Billing ↗','Кошелёк ↗')))))
     }
     return { name: 'aestria-ui', inject: ['slots'], apply(ctx) {
-      ctx.effect(() => { const tag = document.createElement('style'); tag.textContent = spendCss+popStyle; document.head.appendChild(tag); return () => tag.remove() })
+      ctx.effect(() => { const tag = document.createElement('style'); tag.textContent = spendCss+popStyle+dockCss; document.head.appendChild(tag); return () => tag.remove() })
       const slots = ctx.slots
       slots.inject('settings.section', () => slots.register({ name: 'settings.section', id: 'aestria', order: 6, label: 'Aestria' }, Section))
       slots.inject('settings.section.icon', () => slots.register({ name: 'settings.section.icon', id: 'aestria' }, Mark))

@@ -1,3 +1,4 @@
+import { DEFAULTS, INFO } from './model-info.js'
 import { z } from 'zod'
 import { estimateSessionSpend } from './spend.js'
 import crypto from 'node:crypto'
@@ -29,13 +30,23 @@ export function providerView(settings) {
   return { items, entry }
 }
 
+function modelStats(item){
+  const active=item.channels.filter(c=>c?.status==='active')
+  const observed=active.map(c=>c.health?.['24h']).filter(h=>h&&Number.isFinite(h.requestCount)&&h.requestCount>0&&Number.isFinite(h.successCount))
+  const calls=observed.reduce((n,h)=>n+h.requestCount,0)
+  const times=active.map(c=>c.ttftMs).filter(n=>Number.isFinite(n)&&n>0)
+  return {...INFO.get(item.id.toLowerCase()),popularity:calls||null,
+    ttftMs:times.length?Math.min(...times):null,
+    successPct:calls?Math.round(1000*observed.reduce((n,h)=>n+h.successCount,0)/calls)/10:null}
+}
+
 // Picker list: chat models with an active channel only.
 export function modelsFromCatalog(items) {
   return items.filter(item => item && item.kind === 'chat'
     && typeof item.id === 'string' && item.id.length > 0
     && !/embedding|rerank/i.test(item.id)
     && Array.isArray(item.channels) && item.channels.some(channel => channel?.status === 'active'))
-    .map(item => ({ id: item.id, label: typeof item.name === 'string' && item.name ? item.name : item.id, brand: typeof item.brand === 'string' ? item.brand : null,
+    .map(item => ({ ...modelStats(item), id: item.id, label: typeof item.name === 'string' && item.name ? item.name : item.id, brand: typeof item.brand === 'string' ? item.brand : null,
       priceUnit: item.priceUnit === 'usd_per_1m' ? item.priceUnit : null,
       inputUsdPerM: Number.isFinite(item.inputPriceUsdPerM) && item.inputPriceUsdPerM >= 0 ? item.inputPriceUsdPerM : null,
       outputUsdPerM: Number.isFinite(item.outputPriceUsdPerM) && item.outputPriceUsdPerM >= 0 ? item.outputPriceUsdPerM : null,
@@ -93,6 +104,83 @@ export function apply(ctx) {
     return result
   }
   const hash = value => crypto.createHash('sha256').update(value).digest('hex')
+  // Only keys explicitly saved from the account panel are kept for quick switching.
+  const slotName='aestria-saved-keys-v1'
+  const historyName='aestria-spending-v1'
+  const keyList=record=>record?.kind==='grant'&&Array.isArray(record.payload?.entries)?record.payload.entries:[]
+  const reference=()=>providerView(ctx.settings).entry?.value?.apiKeyEnv||CREDENTIAL_ENV
+  const expose=entries=>entries.map(({id,name,masked})=>({id,name,masked}))
+  const accountFor=async value=>{
+    const response=await globalThis.fetch('https://aestria.net/v1/account/balance',{
+      headers:{authorization:`Bearer ${value}`},signal:AbortSignal.timeout(12000),redirect:'error'
+    })
+    if(!response.ok)throw Error('Key unavailable')
+    const data=await response.json()
+    if(!Number.isSafeInteger(data.balanceCents))throw Error('Invalid balance')
+    return data
+  }
+  ctx.effect(()=>register('keys',['GET'],async()=>{
+    const entries=keyList(await ctx.credentials.readRecord(slotName))
+    const active=await ctx.credentials.resolve(reference())
+    return json({entries:expose(entries),active:entries.find(e=>e.value===active?.value)?.id||null})
+  }))
+  ctx.effect(()=>register('keys/update',['POST'],request=>serialAuth(async()=>{
+    try{
+      if(!request.headers.get('content-type')?.startsWith('application/json'))return json({error:'JSON required'},415)
+      const {action,id}=await request.json()
+      const ref=reference(),active=await ctx.credentials.resolve(ref)
+      const entries=keyList(await ctx.credentials.readRecord(slotName))
+      if(action==='remember'){
+        if(!active?.value||ref!==CREDENTIAL_ENV)return json({error:'Use the Aestria provider key'},409)
+        const info=await accountFor(active.value)
+        const name=String(info.key?.name||'Aestria').slice(0,80)
+        const item={id:crypto.randomUUID(),name,masked:'••••'+active.value.slice(-4),value:active.value}
+        await ctx.credentials.modifyRecord(slotName,async old=>{
+          const list=keyList(old).filter(e=>e.value!==active.value)
+          if(list.length>=12)throw new Error('Full')
+          return {kind:'grant',payload:{entries:[...list,item]}}
+        })
+      }else if(action==='forget'){
+        await ctx.credentials.modifyRecord(slotName,async old=>({kind:'grant',payload:{entries:keyList(old).filter(e=>e.id!==id)}}))
+      }else if(action==='switch'){
+        const item=entries.find(e=>e.id===id)
+        if(!item||ref!==CREDENTIAL_ENV)return json({error:'Key not found'},404)
+        await accountFor(item.value)
+        if((await ctx.credentials.resolve(ref))?.value!==active?.value)return json({error:'Key changed. Refresh and retry.'},409)
+        await ctx.credentials.set(ref,item.value)
+        pendingAuth.clear()
+      }else return json({error:'Unknown key action'},400)
+      return json({ok:true})
+    }catch(error){return json({error:error?.message==='Full'?'Remove a saved key before adding another.':'Could not update keys. Check access and try again.'},409)}
+  })))
+  ctx.effect(()=>register('defaults',['GET'],async()=>json({selected:DEFAULTS})))
+  ctx.effect(()=>register('version',['GET'],async()=>{
+    try{
+      const response=await fetch('https://aestria.net/dl/aestria-version.json',{signal:AbortSignal.timeout(4500)})
+      const data=await response.json()
+      return json({version:/^\d+\.\d+\.\d+$/.test(data.version)?data.version:null})
+    }catch{return json({version:null})}
+  }))
+  async function snapshot(value,today){
+    if(!Number.isSafeInteger(today)||today<0)return []
+    const id=hash(value),day=new Date().toISOString().slice(0,10)
+    let samples=[]
+    await ctx.credentials.modifyRecord(historyName,async old=>{
+      const map=old?.payload?.days||{}
+      const cut=new Date(Date.now()-29*86400000).toISOString().slice(0,10)
+      const days={}
+      for(const [key,series] of Object.entries(map)){
+        const keep=series.filter(e=>e.day>=cut)
+        if(keep.length)days[key]=keep
+      }
+      const prior=days[id]||[]
+      if(prior.at(-1)?.day===day&&prior.at(-1).cents===today){samples=prior;return undefined}
+      samples=[...prior.filter(e=>e.day!==day),{day,cents:today}]
+      days[id]=samples
+      return {kind:'grant',payload:{days}}
+    })
+    return samples
+  }
   // Human-readable reason for the pair callback page, next to the status code.
   const authErrorText = {
     network: 'DeepSeek Harness не смог соединиться с aestria.net: проверьте интернет или прокси и попробуйте ещё раз.',
@@ -234,7 +322,10 @@ export function apply(ctx) {
     try {
       const latest = await ctx.credentials.resolve(ref)
       if (!latest?.value || latest.value !== current.value) return json({ error: 'Credential changed; refusing to remove replacement' }, 409)
+      await ctx.credentials.deleteRecord(slotName)
+      await ctx.credentials.deleteRecord(historyName)
       await ctx.credentials.unset(ref)
+      pendingAuth.clear()
       const ownership = await ctx.credentials.readRecord(ownershipRecord)
       if (ownership?.kind === 'grant' && hash(current.value) === ownership.payload?.keyHash) await ctx.credentials.deleteRecord(ownershipRecord)
       return json({ connected: false, revoked: false })
@@ -285,7 +376,7 @@ export function apply(ctx) {
       const mask = description.masked || null
       const credential = await ctx.credentials.resolve(ref)
       if (!credential?.value) return json({ configured: false, ownedSiteSignIn: false, masked: null, balance: null, currency: null, reason: 'api-key-not-configured', topUpUrl })
-      const key = credential.value
+      const key = credential.value,activeValue=key
       const ownership = await ctx.credentials.readRecord(ownershipRecord)
       ownedSiteSignIn = ownership?.kind === 'grant' && ownership.payload?.keyHash === hash(key)
       const response = await globalThis.fetch('https://aestria.net/v1/account/balance', {
@@ -298,7 +389,11 @@ export function apply(ctx) {
           const key = info && typeof info.name === 'string' && Number.isSafeInteger(info.limitCents) && info.limitCents >= 0
             && Number.isSafeInteger(info.spentCents) && info.spentCents >= 0 && Number.isSafeInteger(info.todayCents) && info.todayCents >= 0
             ? { name: info.name.slice(0, 120), limitCents: info.limitCents, spentCents: info.spentCents, todayCents: info.todayCents } : null
-          return json({ configured: true, ownedSiteSignIn, masked: mask, balance: data.balanceCents, currency: typeof data.currency === 'string' ? data.currency : 'USD', key, reason: null, topUpUrl })
+          const daily=await serialAuth(async()=>{
+            if((await ctx.credentials.resolve(ref))?.value!==activeValue)return []
+            return snapshot(activeValue,key?.todayCents)
+          }).catch(()=>[])
+          return json({ configured: true, daily, ownedSiteSignIn, masked: mask, balance: data.balanceCents, currency: typeof data.currency === 'string' ? data.currency : 'USD', key, reason: null, topUpUrl })
         }
         return json({ configured: true, ownedSiteSignIn, masked: mask, balance: null, currency: null, reason: 'unexpected-response', topUpUrl })
       }
