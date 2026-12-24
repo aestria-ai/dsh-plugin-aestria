@@ -99,7 +99,7 @@ window.__ModuleLoader__.load({
       },[enabled]);return rate
     }
     const rubles=(usd,rate)=>'≈ '+(usd*rate).toLocaleString(ru?'ru-RU':'en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₽'
-    const currentVersion='0.3.0'
+    const currentVersion='0.3.1'
     function ReleaseNotice(){
       const [latest,setLatest]=React.useState('')
       React.useEffect(()=>{
@@ -121,17 +121,17 @@ window.__ModuleLoader__.load({
         const d=new Date(Date.now()-(period-1-i)*86400000),key=d.toISOString().slice(0,10)
         return {key,value:values.get(key),label:d.toLocaleDateString(ru?'ru':'en',{day:'numeric',month:'short',timeZone:'UTC'})}
       })
-      const max=Math.max(1,...points.map(p=>p.value||0)),x=i=>8+i*384/(period-1),y=v=>51-42*v/max
+      const max=Math.max(1,...points.map(p=>p.value||0)),x=i=>(2+i*96/(period-1))+'%',y=v=>51-42*v/max
       const titleFor=p=>p.label+' · '+(p.value==null?t('No data','Нет данных'):moneyShort(p.value/100))
       const pick=points.find(p=>p.key===day)
       return h('div',{className:'ae-history'},
         h('div',{className:'ae-bar'},h('span',{className:'ae-muted'},pick?titleFor(pick):t('Daily key spend · UTC','Расход по дням · UTC')),
           h('div',null,[7,30].map(n=>h('button',{key:n,'aria-pressed':n===period,onClick:()=>{setDay('');setPeriod(n)}},n+t('d',' дн.'))))),
-        h('svg',{viewBox:'0 0 400 60',width:'100%',height:60,preserveAspectRatio:'none',onPointerLeave:()=>setDay(''),'aria-label':t('Observed daily spending','Расход за дни с данными')},
+        h('svg',{width:'100%',height:60,onPointerLeave:()=>setDay(''),'aria-label':t('Observed daily spending','Расход за дни с данными')},
           points.map((p,i)=>h('g',{key:p.key},
             i&&p.value!=null&&points[i-1].value!=null?h('line',{x1:x(i-1),x2:x(i),y1:y(points[i-1].value),y2:y(p.value),stroke:'#eee',strokeWidth:1.6}):null,
             h('circle',{cx:x(i),cy:p.value==null?51:y(p.value),r:p.key===day?4:p.value==null?1.5:2.6,fill:p.value==null?'#636363':'#fff'}),
-            h('rect',{x:x(i)-192/(period-1),width:384/(period-1),height:60,fill:'transparent',tabIndex:0,'aria-label':titleFor(p),onPointerEnter:()=>setDay(p.key),onFocus:()=>setDay(p.key),onBlur:()=>setDay('')})))),
+            h('rect',{x:x(i-.5),width:96/(period-1)+'%',height:60,fill:'transparent',tabIndex:0,'aria-label':titleFor(p),onPointerEnter:()=>setDay(p.key),onFocus:()=>setDay(p.key),onBlur:()=>setDay('')})))),
         h('div',{className:'ae-muted'},t('Last reading per day. Gray dots mark missing data.','Последнее значение за день. Серые точки — нет данных.')))
     }
     function QuickKeys({account,onRefresh,onConnect,busy}){
@@ -305,8 +305,8 @@ window.__ModuleLoader__.load({
         try{localStorage.setItem('aestria:model-display:v3',JSON.stringify(next))}catch{}
       }
       const [sort,setSort]=React.useState('manual'),[folded,setFolded]=React.useState([])
-      const [resetting,setResetting]=React.useState(false),[info,setInfo]=React.useState(null)
-      const more=React.useRef(null),tip=React.useRef(null),hover=React.useRef(null),origin=React.useRef(null)
+      const [resetting,setResetting]=React.useState(false)
+      const more=React.useRef(null)
       const busy=stateLoading||catalogLoading||saving||resetting||!!stateError||!!catalogError
       const modes=[['manual',t('Manual order','Мой порядок')],['popular',t('Most used · 24h','Популярность · 24 ч')],['cheap',t('Lowest input price','Цена входа')],['fast',t('Fastest TTFT','Скорость')],['new',t('Newest first','Дата выпуска')],['stable',t('Highest reliability','Надёжность')]]
       function rank(m){
@@ -337,43 +337,14 @@ window.__ModuleLoader__.load({
         else if(op==='add')setSelected([...new Set([...selected,...scope])])
         else setSelected(selected.filter(id=>!scope.has(id)))
       }
-      function closeInfo(){clearTimeout(hover.current);setInfo(null)}
-      function delayedClose(){clearTimeout(hover.current);hover.current=setTimeout(closeInfo,180)}
-      function preview(m,el,delay){
-        clearTimeout(hover.current)
-        const show=()=>{if(el.isConnected){origin.current=el;setInfo(m)}}
-        if(delay)hover.current=setTimeout(show,280);else show()
-      }
       React.useEffect(()=>{
         const dismiss=e=>{
           if(more.current&&!more.current.contains(e.target))more.current.open=false
-          if(!tip.current?.contains(e.target)&&!origin.current?.contains(e.target))closeInfo()
         }
-        const escape=e=>{if(e.key==='Escape'){if(more.current)more.current.open=false;closeInfo()}}
+        const escape=e=>{if(e.key==='Escape'){if(more.current)more.current.open=false}}
         document.addEventListener('pointerdown',dismiss);document.addEventListener('keydown',escape)
-        return ()=>{clearTimeout(hover.current);document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape)}
+        return ()=>{document.removeEventListener('pointerdown',dismiss);document.removeEventListener('keydown',escape)}
       },[])
-      React.useLayoutEffect(()=>{
-        if(!info||!tip.current)return
-        const el=tip.current
-        const anchor=origin.current.getBoundingClientRect()
-        const box=el.getBoundingClientRect()
-        el.style.left=Math.max(8,Math.min(anchor.left,window.innerWidth-box.width-8))+'px'
-        el.style.top=Math.max(8,Math.min(anchor.bottom+box.height+12<window.innerHeight?anchor.bottom+4:anchor.top-box.height-4,window.innerHeight-box.height-8))+'px'
-        const scroll=e=>{if(!el.contains(e.target))closeInfo()}
-        window.addEventListener('resize',closeInfo);window.addEventListener('scroll',scroll,true)
-        return ()=>{window.removeEventListener('resize',closeInfo);window.removeEventListener('scroll',scroll,true)}
-      },[info])
-      function previewCard(m){
-        const fact=(label,value)=>h('div',{className:'ae-fact'},label,h('b',null,value))
-        const yes=v=>v===true?t('Yes','Да'):v===false?t('No','Нет'):'—'
-        return h('div',{ref:tip,className:'ae-facts',role:'group','aria-label':pretty(m),onMouseEnter:()=>clearTimeout(hover.current),onMouseLeave:delayedClose,onFocus:()=>clearTimeout(hover.current),onBlur:delayedClose},
-          h('strong',null,pretty(m)),h('div',{className:'ae-metadata'},m.id),priceLabel(m)&&h('p',null,priceLabel(m)),
-          fact(t('Context','Контекст'),m.contextWindow>0?count(m.contextWindow):'—'),fact('TTFT',m.ttftMs>0?(m.ttftMs/1000).toFixed(1)+t(' s',' с'):'—'),
-          fact(t('Success','Успешность'),Number.isFinite(m.successPct)?m.successPct+'%':'—'),fact(t('Calls · 24h','Вызовы · 24 ч'),Number.isFinite(m.popularity)?count(m.popularity):'—'),
-          fact(t('Release','Выпуск'),m.releaseDate||'—'),fact(t('Images','Изображения'),yes(m.vision)),fact(t('Tools','Инструменты'),yes(m.tools)),fact(t('Reasoning','Рассуждения'),yes(m.reasoning)),
-          external('https://aestria.net/model?model='+encodeURIComponent(m.id),t('Open in Aestria ↗','Открыть в Aestria ↗'),'ae-facts-link'))
-      }
       const draggable=id=>!busy&&sort==='manual'&&selectedSet.has(id)&&scope.has(id)
       function reorder(id,target){
         if(!draggable(id)||!draggable(target)||id===target||favorites.has(id)!==favorites.has(target))return
@@ -387,11 +358,11 @@ window.__ModuleLoader__.load({
         const id=m.id,on=selectedSet.has(id),name=pretty(m),price=priceLabel(m),known=catalogIds.has(id),starred=favorites.has(id)
         const pin=()=>{starred?favorites.delete(id):favorites.add(id);preference({stars:[...favorites]})}
         return h('div',{className:'ae-item',key:id,onDragOver:e=>{if(draggable(id)&&drag.current){e.preventDefault();e.currentTarget.dataset.over='true'}},onDragLeave:e=>delete e.currentTarget.dataset.over,onDrop:e=>{e.preventDefault();delete e.currentTarget.dataset.over;if(drag.current)reorder(drag.current,id);drag.current=null}},
-          draggable(id)?h('button',{className:'ae-handle',title:t('Drag or use arrow keys','Перетащите или используйте стрелки'),'aria-label':t('Reorder ','Переместить ')+name,draggable:true,onDragStart:e=>{closeInfo();drag.current=id;e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move'},onDragEnd:()=>{drag.current=null},onKeyDown:e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){
+          draggable(id)?h('button',{className:'ae-handle',title:t('Drag or use arrow keys','Перетащите или используйте стрелки'),'aria-label':t('Reorder ','Переместить ')+name,draggable:true,onDragStart:e=>{drag.current=id;e.dataTransfer.setData('text/plain',id);e.dataTransfer.effectAllowed='move'},onDragEnd:()=>{drag.current=null},onKeyDown:e=>{if(['ArrowUp','ArrowDown'].includes(e.key)){
             e.preventDefault();const subset=selected.filter(x=>draggable(x)&&favorites.has(x)===starred&&(!prefs.group||company(byId.get(x))===company(m)))
             reorder(id,subset[subset.indexOf(id)+(e.key==='ArrowUp'?-1:1)])
           }}},glyph('grip')):null,
-          brandIcon(m),known?h('a',{className:'ae-grow ae-preview',href:'https://aestria.net/model?model='+encodeURIComponent(id),target:'_blank',rel:'noopener noreferrer',onMouseEnter:e=>preview(m,e.currentTarget,true),onMouseLeave:delayedClose,onFocus:e=>preview(m,e.currentTarget,false),onBlur:delayedClose},h('div',{className:'ae-title'},name),price&&!prefs.compact&&h('div',{className:'ae-price'},price)):h('span',{className:'ae-grow ae-title',title:id},id),
+          brandIcon(m),known?h('a',{className:'ae-grow ae-preview',href:'https://aestria.net/model?model='+encodeURIComponent(id),target:'_blank',rel:'noopener noreferrer'},h('div',{className:'ae-title'},name),price&&!prefs.compact&&h('div',{className:'ae-price'},price)):h('span',{className:'ae-grow ae-title',title:id},id),
           known&&h('button',{className:'ae-pin','aria-label':t('Favorite ','В избранное ')+name,'aria-pressed':starred,onClick:pin},h('svg',{width:16,height:16,viewBox:'0 0 24 24',fill:starred?'currentColor':'none',stroke:'currentColor',strokeWidth:1.65,strokeLinejoin:'round','aria-hidden':true},h('path',{d:'m12 3 3 6 7 1-5 5 1 7-6-3.5L6 22l1-7-5-5 7-1z'}))),
           h('button',{className:'ae-switch',role:'switch','aria-checked':on,'aria-label':name,disabled:busy,onClick:()=>{toggle(id);setStatus('')}},h('i')))
       }
@@ -417,16 +388,14 @@ window.__ModuleLoader__.load({
           outside.length?h('div',{className:'ae-group'},t('Outside catalog','Вне каталога')):null,
           outside.map(id=>row({id,label:id})),!visible.length&&!outside.length?h('div',{className:'ae-empty'},t('No matching models','Нет подходящих моделей')):null)),
         dirty&&h('div',{className:'ae-save'},h('span',{className:'ae-muted'},t('Selected: ','Выбрано: ')+chosen.length+(extras.length?` + ${extras.length}`:'')),h('button',{className:'ae-button',disabled:busy,onClick:cancel},t('Cancel','Отмена')),h('button',{className:'ae-button primary',disabled:busy,onClick:save},saving?t('Saving…','Сохранение…'):t('Save','Сохранить'))),
-        status&&h('p',{role:'status',className:'ae-muted'},status),info&&previewCard(info),
+        status&&h('p',{role:'status',className:'ae-muted'},status),
         h('style',null,`
           .ae-library .ae-bar .ae-grow{text-align:right}.ae-library .ae-toolbar{gap:8px;margin:8px 0}.ae-section .ae-library .ae-toolbar select{max-width:31%;padding:0 8px}
           .ae-model-actions{position:relative}.ae-model-actions summary,.ae-section .ae-pin{display:grid;place-items:center;width:32px;height:32px;cursor:pointer;flex:none;color:var(--dim);list-style:none;border-radius:8px}.ae-model-actions summary::-webkit-details-marker{display:none}
           .ae-model-actions summary:hover,.ae-section .ae-pin:hover,.ae-section .ae-fold:hover{color:var(--fg);background:var(--soft)}.ae-section .ae-pin[aria-pressed=true]{color:white}
           .ae-section .ae-model-actions .ae-keymenu{width:220px;max-height:48vh;overflow:auto;padding:8px}.ae-model-actions .ae-muted{padding:4px 8px}.ae-model-actions .ae-keymenu button{padding:8px}.ae-model-actions button[aria-pressed=true]::after{content:'✓';float:right}
           .ae-section .ae-fold{width:100%;display:flex;justify-content:space-between;align-items:center;padding:8px;font-weight:600;border-bottom:1px solid var(--edge)}.ae-section .ae-compact .ae-item{padding-block:4px}
-          .ae-section .ae-preview{display:block;min-width:0}.ae-section .ae-preview:hover .ae-title{text-decoration:underline;text-underline-offset:3px}
-          .ae-facts{position:fixed;z-index:10000;max-height:calc(100vh - 24px);overflow:auto;width:min(280px,calc(100vw - 24px));border:1px solid var(--edge);background:#141414;border-radius:16px;padding:16px;box-shadow:0 12px 32px #0007;font-size:14px;overflow-wrap:anywhere;line-height:1.4}
-          .ae-facts p,.ae-facts .ae-metadata{color:var(--dim);font-size:13px;margin:4px 0 8px}.ae-fact{display:flex;justify-content:space-between;gap:8px;color:var(--dim);padding:2px 0}.ae-fact b{font-weight:500;color:var(--fg)}.ae-facts-link{display:block;margin-top:8px;padding-top:8px;border-top:1px solid var(--edge)}
+          .ae-section .ae-preview{display:block;min-width:0}
           .ae-skeleton i{display:block;height:32px;border-radius:8px;margin:8px;background:var(--soft)}.ae-skeleton i:nth-child(2){width:74%}
           @container(max-width:415px){.ae-section .ae-library .ae-toolbar select{width:calc(50% - 4px);max-width:none;flex:1}.ae-section .ae-library .ae-toolbar input{flex-basis:100%}.ae-section .ae-item{gap:4px}.ae-section .ae-pin{width:24px}.ae-library .ae-bar{gap:4px}}
         `))

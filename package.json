@@ -1,6 +1,6 @@
 {
   "name": "@aestrianet/dsh-plugin-aestria",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Aestria models for DeepSeek Harness through the OpenAI-compatible API",
   "license": "MIT",
   "type": "module",
