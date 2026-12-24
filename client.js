@@ -78,6 +78,9 @@ window.__ModuleLoader__.load({
        const [authStatus, setAuthStatus] = React.useState('')
       const [saving, setSaving] = React.useState(false)
       const [authUrl, setAuthUrl] = React.useState('')
+      const [attempt, setAttempt] = React.useState(0)
+      const [waiting, setWaiting] = React.useState(false)
+      const [prepareFailed, setPrepareFailed] = React.useState(false)
       const [authBusy, setAuthBusy] = React.useState(false)
         React.useEffect(() => { let tag=document.querySelector('style[data-aestria-panel]'); if(!tag){tag=document.createElement('style');tag.dataset.aestriaPanel='';document.head.append(tag)} tag.textContent=css+extraCss; return ()=>tag.remove() },[])
       const loadState = () => {
@@ -107,9 +110,49 @@ window.__ModuleLoader__.load({
       const dirty=!same(selected,original)
       const save=async()=>{if(!selected.length&&!window.confirm(t('Remove every Aestria model from the picker?','Убрать все модели Aestria из пикера?')))return;setSaving(true);setStatus(t('Saving…','Сохранение…'));try{const result=await api('models',{method:'POST',body:JSON.stringify({models:selected})});setSelected(result.selected);setOriginal([...result.selected]);setStatus(t('Saved. The normal model picker uses this selection.','Сохранено. Обычный пикер использует этот выбор.'));void loadAccount()}catch(error){setStatus(`${t('Could not save','Не удалось сохранить')}: ${error.message}`)}finally{setSaving(false)}}
       const cancel=()=>{setSelected([...original]);setStatus(t('Changes discarded.','Изменения отменены.'))}
-       const startAuth=async()=>{setAuthBusy(true);setAuthStatus('');try{const result=await api('auth/start',{method:'POST'});setAuthUrl(result.url);setAuthStatus(t('Open Aestria and press Connect — the plugin connects by itself.','Откройте Aestria и нажмите «Подключить» — плагин подключится сам.'))}catch(error){setAuthStatus(error.message)}finally{setAuthBusy(false)}}
-       React.useEffect(()=>{if(!authUrl||account?.configured)return;const id=setInterval(()=>{void loadAccount()},2500);return()=>clearInterval(id)},[authUrl,account?.configured])
-       React.useEffect(()=>{if(authUrl&&account?.configured){setAuthUrl('');setAuthStatus(t('Connected to Aestria.','Аккаунт Aestria подключён.'))}},[authUrl,account?.configured])
+      // Use a native external link so the desktop shell receives a direct user gesture.
+      const needsLogin = Boolean(account && !account.configured)
+      React.useEffect(() => {
+        if (!needsLogin) { setAuthUrl(''); return }
+        let disposed = false, timer
+        const prepare = async () => {
+          try {
+            const result = await api('auth/start', {method:'POST'})
+            if (disposed) return
+            const link = new URL(result.url)
+            if (link.origin !== 'https://aestria.net' || !['/dsh-authorize','/dsh-authorize.html'].includes(link.pathname)) throw new Error('Unexpected authorization URL')
+            setPrepareFailed(false)
+            setAuthUrl(link.href)
+            timer = setTimeout(prepare, 30000)
+          } catch {
+            if (!disposed) { setAuthUrl(''); setPrepareFailed(true) }
+          }
+        }
+        void prepare()
+        return () => { disposed = true; clearTimeout(timer) }
+      }, [needsLogin, attempt])
+      const startAuth = () => {
+        setAuthStatus(t('Choose a key on Aestria and click Connect.', 'На сайте Aestria выберите ключ и нажмите «Подключить».'))
+        setWaiting(true)
+        setAttempt(n => n + 1)
+      }
+      React.useEffect(() => {
+        if (!waiting) return
+        if (account?.configured) {
+          setWaiting(false)
+          setAuthStatus(t('Connected to Aestria.', 'Аккаунт Aestria подключён.'))
+          return
+        }
+        const poll = setInterval(() => { void loadAccount() }, 2500)
+        const expiry = setTimeout(() => {
+          setWaiting(false)
+          setAuthStatus(t('Sign-in timed out. Try again.', 'Время входа истекло. Попробуйте ещё раз.'))
+        }, 120000)
+        return () => { clearInterval(poll); clearTimeout(expiry) }
+      }, [waiting, attempt, account?.configured])
+      const signIn = authUrl
+        ? h('a', {className:'ae-button primary', href:authUrl, target:'_blank', rel:'noopener noreferrer', onClick:startAuth}, t('Sign in via Aestria','Войти через Aestria'))
+        : h('button', {className:'ae-button', type:'button', disabled:!prepareFailed, onClick:()=>{setPrepareFailed(false);setAttempt(n=>n+1)}}, prepareFailed?t('Retry sign-in preparation','Повторить подготовку входа'):t('Preparing sign-in…','Готовим вход…'))
        const signout=async()=>{if(!window.confirm(t('Sign out of Aestria in DSH? The API key stays active in your Aestria account; revoke it there if needed.','Выйти из Aestria в DSH? API-ключ останется активным в аккаунте Aestria; при необходимости отзовите его там.')))return;setAuthBusy(true);setAuthStatus('');try{await api('auth/signout',{method:'POST'});setAuthStatus(t('Signed out locally. The key was not revoked on Aestria.','Вы вышли локально. Ключ не отозван на Aestria.'));await loadAccount()}catch(error){setAuthStatus(error.message);await loadAccount()}finally{setAuthBusy(false)}}
        const hero=h('div',{className:'ae-hero'},h('span',{className:'ae-badge'},h(Mark,{size:25})),h('div',null,h('h2',null,'Aestria'),h('p',{className:'ae-muted'},t('Models in the DSH picker, with an honest account status.','Модели в пикере DSH и честный статус аккаунта.'))))
        const keyRow=h('div',{className:'ae-row ae-account-key'},h('span',{className:'ae-muted'},t('API key','API-ключ')),h('span',{className:'ae-grow ae-muted',title:account?.masked||undefined},account?.configured?(account.masked?account.masked.replace(/^(.{2,10}).*(.{4})$/,'$1••••$2'):t('Configured','Настроен')):accountError?t('Status unavailable','Статус недоступен'):accountLoading?t('Checking…','Проверка…'):t('Not configured','Не настроен')))
@@ -123,7 +166,7 @@ window.__ModuleLoader__.load({
         const today=Number.isSafeInteger(keyInfo?.todayCents)?keyInfo.todayCents:null
         const metric=(label,value,detail,extra)=>h('div',{className:'ae-metric'},h('div',{className:'ae-muted'},label),h('div',{className:'ae-metric-value'},value),h('div',{className:'ae-muted ae-metric-detail'},detail),extra)
           const metrics=h('div',{className:'ae-metrics'},metric(t('Available','Доступно'),balanceText,Number.isSafeInteger(account?.balance)?t(`On account ${balanceText}`,`На счёте ${balanceText}`):accountError?h('span',{className:'ae-error',role:'alert'},accountError):account?.reason?(reasonText[account.reason]||account.reason):t('No balance data','Нет данных о балансе')),metric(t('Key limit remaining','Остаток лимита ключа'),hasLimit?money(remaining):keyInfo?.limitCents===0?'∞':'—',hasLimit?t(`${money(spent)} of ${money(keyInfo.limitCents)} spent`, `Израсходовано ${money(spent)} из ${money(keyInfo.limitCents)}`):keyInfo?.limitCents===0?t('No spending limit set','Лимит расходов не установлен'):t('No limit data','Нет данных о лимите'),hasLimit?h('div',{className:'ae-meter',role:'progressbar','aria-valuemin':0,'aria-valuemax':keyInfo.limitCents,'aria-valuenow':Math.min(spent,keyInfo.limitCents)},h('span',{style:{width:`${Math.min(100,100*spent/keyInfo.limitCents)}%`}})):null),metric(t('Key spending','Расход ключа'),money(spent),today===null?t('Today: —','Сегодня: —'):t(`Today ${money(today)}`,`Сегодня ${money(today)}`)))
-           const accountCard=h('section',{className:'ae-card'},h('div',{className:'ae-account-head'},h('div',{className:'ae-grow ae-account-identity'},h('div',{className:'ae-title'},t('Aestria account','Аккаунт Aestria')),keyRow),h('div',{className:'ae-account-actions'},account?.topUpUrl?h('a',{className:'ae-button primary',href:account.topUpUrl,target:'_blank',rel:'noopener noreferrer'},t('Top up','Пополнить')):null,h('button',{className:'ae-button',type:'button',onClick:loadAccount,disabled:accountLoading},accountLoading?t('Checking…','Проверка…'):t('Refresh','Обновить')))),account&&!account.configured?h('div',{className:'ae-row ae-account-actions'},h('button',{className:'ae-button',type:'button',onClick:startAuth,disabled:authBusy},t('Sign in via Aestria','Войти через Aestria'))):account?.configured?h('div',{className:'ae-row ae-account-actions'},h('button',{className:'ae-button',type:'button',onClick:signout,disabled:authBusy},t('Sign out','Выйти'))):null,authUrl&&!account?.configured?h('div',{className:'ae-row',style:{gap:'8px'}},h('a',{className:'ae-button',href:authUrl,target:'_blank',rel:'noopener noreferrer'},t('Open Aestria authorization','Открыть подтверждение Aestria')),h('button',{className:'ae-button',type:'button',onClick:startAuth,disabled:authBusy},t('Restart sign-in','Начать вход заново'))):null,authStatus?h('div',{className:'ae-muted',role:'status','aria-live':'polite'},authStatus):null,metrics,stateError?h('div',{className:'ae-error',role:'alert'},stateError):null)
+           const accountCard=h('section',{className:'ae-card'},h('div',{className:'ae-account-head'},h('div',{className:'ae-grow ae-account-identity'},h('div',{className:'ae-title'},t('Aestria account','Аккаунт Aestria')),keyRow),h('div',{className:'ae-account-actions'},account?.topUpUrl?h('a',{className:'ae-button primary',href:account.topUpUrl,target:'_blank',rel:'noopener noreferrer'},t('Top up','Пополнить')):null,h('button',{className:'ae-button',type:'button',onClick:loadAccount,disabled:accountLoading},accountLoading?t('Checking…','Проверка…'):t('Refresh','Обновить')))),account&&!account.configured?h('div',{className:'ae-row ae-account-actions'},signIn):account?.configured?h('div',{className:'ae-row ae-account-actions'},h('button',{className:'ae-button',type:'button',onClick:signout,disabled:authBusy},t('Sign out','Выйти'))):null,authStatus?h('div',{className:'ae-muted',role:'status','aria-live':'polite'},authStatus):null,metrics,stateError?h('div',{className:'ae-error',role:'alert'},stateError):null)
        const nameBlock=(m)=>h('span',{className:'ae-grow'},h('div',{className:'ae-title'},m.label),m.label===m.id?null:h('div',{className:'ae-dim ae-id'},m.id),priceLabel(m)?h('div',{className:'ae-price'},priceLabel(m)):null)
       const list=h('div',{className:'ae-list ae-scroll'},chosen.length?h('div',{className:'ae-group'},t('In picker','В пикере')):null,chosen.map((m,i)=>h('div',{className:'ae-item',key:m.id},h('span',{className:'ae-dim'},i+1),brandIcon(m),nameBlock(m),h('button',{className:'ae-icon',type:'button',disabled:i===0,onClick:()=>move(m.id,-1),'aria-label':t(`Move ${m.label} up`,`Поднять ${m.label}`)},h(Arrow,{direction:'up'})),h('button',{className:'ae-icon',type:'button',disabled:i===chosen.length-1,onClick:()=>move(m.id,1),'aria-label':t(`Move ${m.label} down`,`Опустить ${m.label}`)},h(Arrow,{direction:'down'})),h('button',{className:'ae-icon',type:'button',onClick:()=>remove(m.id),'aria-label':t(`Remove ${m.label}`,`Убрать ${m.label}`)},h(Close)))),extras.length?h('div',{className:'ae-group'},t('Outside catalog','Вне каталога')):null,extras.map(id=>h('div',{className:'ae-item',key:id},h('span',{className:'ae-grow ae-id'},id),h('button',{className:'ae-icon',type:'button',onClick:()=>remove(id),'aria-label':t(`Remove ${id}`,`Убрать ${id}`)},h(Close)))),unchosen.length?h('div',{className:'ae-group'},term?t('Matching models','Подходящие модели'):t('Available models','Доступные модели')):null,unchosen.map(m=>h('label',{className:'ae-item',key:m.id},h('input',{type:'checkbox',checked:false,onChange:()=>toggle(m.id),'aria-label':t(`Add ${m.label}`,`Добавить ${m.label}`)}),brandIcon(m),nameBlock(m))))
       const modelsHeader=h('div',{className:'ae-row'},h('div',{className:'ae-grow'},h('div',{className:'ae-title'},t('Models in the picker','Модели в пикере')),h('div',{className:'ae-muted'},catalogLoading?t('Loading catalog…','Загрузка каталога…'):catalogError?h('span',{className:'ae-error'},catalogError):`${selected.length} / ${catalog.length} ${t('models selected','моделей выбрано')}`)),stateError?h('button',{className:'ae-button',type:'button',onClick:loadState},t('Retry selection','Повторить выбор')):null,catalogError?h('button',{className:'ae-button',type:'button',onClick:loadCatalog},t('Retry catalog','Повторить каталог')):null)

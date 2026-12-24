@@ -11,7 +11,7 @@
 
 **Через агента:** попросите агента установить бандл `@aestrianet/dsh-plugin-aestria`
 (`plugin_manager → install_bundle`) или из спека
-`https://aestria.net/dl/aestrianet-dsh-plugin-aestria-0.2.8.tgz`.
+`https://aestria.net/dl/aestrianet-dsh-plugin-aestria-0.2.9.tgz`.
 
 **Вручную:** скачайте тот же `.tgz`, распакуйте и в DSH откройте **Плагины → Добавить плагин → локальная папка**, указав распакованную директорию.
 
